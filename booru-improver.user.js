@@ -1,21 +1,23 @@
 // ==UserScript==
 // @name        Booru Improver
 // @description Makes booru style sites much nicer to view.
-// @include     https://rule34.xxx/*s=view*
+// @include     https://rule34.xxx/*
 // @include     https://e621.net/posts/*
 // @include     https://gelbooru.com/*s=view*
 // @include     https://realbooru.com/*
-// @include     https://booru.allthefallen.moe/posts/*
+// @include     https://booru.allthefallen.moe/posts*
 // ==/UserScript==
 
 (() => {
+    // biome-ignore lint/suspicious/noRedundantUseStrict: userscripts aren't strict by default
     "use strict";
 
 	////////////////
 	/// Settings ///
 	////////////////
 
-	// Whether to enable zooming in by clicking on the image, which can then be scrolled in.
+	// Whether to enable zooming in by clicking on the image, which can then be
+    // scrolled in.
 	const ZOOM_HOOK_ENABLED = true;
 
 	// How many pixels to scroll at a time when the image is zoomed in.
@@ -27,6 +29,12 @@
 	// Whether to reset video player volume on page load, avoiding the behavior some
 	// sites do where it's lowered by default.
 	const VOLUME_RESET_ENABLED = true;
+
+    // Whether to wrap the search box for tags on sites that don't already do
+    // it. This means it'll grow/shrink in height and the text within will wrap
+    // around as you type, but otherwise it will behave the same way as the
+    // original.
+    const WRAP_TAGS_SEARCH_BOX = true;
 
     function main() {
         // If we need to wait for the page to finish loading first.
@@ -63,6 +71,48 @@
 		}
     }
 
+    /** @returns {HTMLTextAreaElement} */
+    function replaceTextInputWithTextArea(
+        /** @type {HTMLInputElement} */ textInput,
+    ) {
+        const textArea = document.createElement("textarea");
+        textArea.name = "tags";
+        textArea.style.height = "auto";
+        textArea.value = textInput.value;
+        textArea.autocomplete = "off";
+        textArea.autocorrect = "off";
+        textArea.spellcheck = false;
+        textArea.rows = 1;
+        textArea.wrap = "soft";
+        textArea.style.width = "100%";
+        textArea.style.height = "auto";
+        textArea.style.padding = 0;
+        textArea.style.boxSizing = "border-box";
+        textArea.style.resize = "none";
+        textArea.style.overflow = "hidden";
+        textArea.setAttribute("aria-autocomplete", "list");
+        textArea.addEventListener("keydown", e => {
+            if (e.key === "Enter") {
+                e.preventDefault();
+                textArea.form.requestSubmit();
+            }
+        });
+
+        function fixHeight() {
+            const style = getComputedStyle(textArea);
+            const borders =
+                parseFloat(style.borderTopWidth) +
+                parseFloat(style.borderBottomWidth);
+            textArea.style.height = "auto";
+            textArea.style.height = `${textArea.scrollHeight + borders}px`;
+        }
+        textArea.addEventListener("input", () => fixHeight());
+
+        textInput.replaceWith(textArea);
+        fixHeight();
+        return textArea;
+    }
+
     class WrapperBase {
         constructor() {
             this.media = this._getImageElement();
@@ -81,17 +131,22 @@
         }
 
         applyOriginalImage() {
-            if (this._isVideo) return;
+            if (this._isVideo) {
+                return;
+            }
 
             const url = this._tryGetOriginalImageUrl();
-            if (!url) return;
+            if (!url) {
+                console.log("Unable to find original image URL (might not be necessary)");
+                return;
+            }
 
             this.media.src = url;
         }
 
         applyCss() {
             const style = document.createElement("style");
-            style.innerText = this._getCss();
+            style.textContent = this._getCss();
             document.head.append(style);
         }
 
@@ -167,28 +222,28 @@
             const mediaSelectors = this._getCssMediaSelectors();
             return `
 :root {
-  --content-width: 60vw;
-  --rest-width: calc(100vw - var(--content-width));
+    --content-width: 60vw;
+    --rest-width: calc(100vw - var(--content-width));
 }
 
 body {
-  width: var(--rest-width);
+    width: var(--rest-width);
 }
 
 ${mediaSelectors.join(",")} {
-  background: black;
-  position: fixed;
-  right: 0;
-  top: 0;
-  width: var(--content-width) !important;
-  height: 100vh !important;
-  max-width: unset !important;
-  object-fit: contain;
-  image-rendering: high-quality;
-  //object-position: 0% 0%;
+    background: black;
+    position: fixed;
+    right: 0;
+    top: 0;
+    width: var(--content-width) !important;
+    height: 100vh !important;
+    max-width: unset !important;
+    object-fit: contain;
+    image-rendering: high-quality;
+    //object-position: 0% 0%;
 }
 
-${mediaSelectors.map(x => x + ".image-modified--zoom:not(:fullscreen)").join(",")} {
+${mediaSelectors.map(x => `${x}.image-modified--zoom:not(:fullscreen)`).join(",")} {
     object-fit: cover;
     object-position: var(--x, 0%) var(--y, 0%);
 }
@@ -239,27 +294,67 @@ ${this._getCssResizeSelector()}
 
     class WrapperR extends WrapperBase {
         #player;
-        #needsSpecialFixes;
+        #isPost;
 
         constructor() {
             super();
+            this.#isPost = window.location.href.includes("s=view");
+
+            if (!this.#isPost) {
+                return;
+            }
 
             if (this._isVideo) {
-                this.#needsSpecialFixes = true;
                 this.#player = document.getElementById("gelcomVideoPlayer");
             }
 
             if (this.media === null) {
                 const restored = this._tryRestoreRemovedMedia();
+                if (restored === undefined) {
+                    return;
+                }
+
                 this.media = restored.media;
                 this._isVideo = restored.isVideo;
-                this.#needsSpecialFixes = false;
+            }
+        }
+
+        applyOriginalImage() {
+            if (this.#isPost) {
+                super.applyOriginalImage();
+            }
+        }
+
+        applyZoomHook() {
+            if (this.#isPost) {
+                super.applyZoomHook();
+            }
+        }
+
+        applyVolume() {
+            if (this.#isPost) {
+                super.applyVolume();
             }
         }
 
         applySpecialFixes() {
-            if (!this.#needsSpecialFixes) return;
+            if (WRAP_TAGS_SEARCH_BOX) {
+                this._fixSearchBar();
+            }
 
+            if (this.#isPost && this._isVideo) {
+                this._fixVideoPlayer();
+            }
+        }
+
+        _fixSearchBar() {
+            const textField = document.getElementsByName("tags")[0];
+            if (textField !== undefined) {
+                replaceTextInputWithTextArea(textField);
+            }
+        }
+
+        _fixVideoPlayer() {
             const overlay = document.getElementById("fluid_video_wrapper_gelcomVideoPlayer");
             this.media.prepend(this.#player);
             this.#player.id = "gelcomVideoPlayer-modified";
@@ -268,12 +363,14 @@ ${this._getCssResizeSelector()}
         }
 
         _getCss() {
-            const css = super._getCss();
-            return `${css}
+            if (!this.#isPost) {
+                return "";
+            }
+
+            return `${super._getCss()}
 .sidebarRight.verticalFlexWithMargins {
-  display: none;
-}
-`;
+    display: none;
+}`;
         }
 
         _getCssMediaSelectors() {
@@ -298,18 +395,19 @@ ${this._getCssResizeSelector()}
 
         _tryGetOriginalImageUrl() {
             return [...document.getElementsByTagName("a")]
-                .filter(x => x.innerText === "Original image")[0]
+                .filter(x => x.textContent === "Original image")[0]
                 ?.href;
         }
 
         _tryRestoreRemovedMedia() {
             const url = [...document.getElementsByTagName("a")]
-              .filter(x => x.innerText === "Original image")[0]?.href;
+              .filter(x => x.textContent === "Original image")[0]?.href;
             const isVideo = [...document.querySelectorAll("li.tag-type-metadata.tag > a:nth-child(2)")]
-              .filter(x => x.innerText === "video")[0] !== undefined;
+              .filter(x => x.textContent === "video")[0] !== undefined;
 
             if (!url) {
-                throw new Error("Unable to find removed media source");
+                console.error("Unable to find removed media source");
+                return undefined;
             }
 
             let media;
@@ -370,7 +468,7 @@ ${this._getCssResizeSelector()}
         }
 
         _getCss() {
-            return super._getCss() + `
+            return `${super._getCss()}
 body {
   position: absolute;
   left: 0;
@@ -403,7 +501,7 @@ body {
     class WrapperG extends WrapperBase {
         _tryGetOriginalImageUrl() {
             return [...document.getElementsByTagName("a")]
-              .filter(x => x.innerText === "Original image")[0];
+              .filter(x => x.textContent === "Original image")[0];
         }
 
         _getCssMediaSelectors() {
@@ -478,7 +576,7 @@ body {
         _tryGetPageTitle() {
             const tags = document.getElementById("tags");
             if (tags !== null) {
-                return `Realbooru - ${tags.innerText}`;
+                return `Realbooru - ${tags.textContent}`;
             }
 
             const url = new URLSearchParams(window.location.href);
@@ -496,11 +594,46 @@ body {
     }
 
     class WrapperA extends WrapperBase {
+        #isPost = false;
+
+        constructor() {
+            super();
+            this.#isPost = window.location.href.match(/posts\/\d+/) !== null;
+            console.log("isPost", this.#isPost);
+        }
+
+        applyZoomHook() {
+            if (this.#isPost) {
+                super.applyZoomHook();
+            }
+        }
+
+        applyVolume() {
+            if (this.#isPost) {
+                super.applyVolume();
+            }
+        }
+
         applyOriginalImage() {
+            if (!this.#isPost) {
+                return;
+            }
+
             super.applyOriginalImage();
 
             // Prevent image from being downsized by their JS.
             this.media.id = "image-modified";
+        }
+
+        applySpecialFixes() {
+            if (!WRAP_TAGS_SEARCH_BOX) {
+                return;
+            }
+
+            const textInput = document.getElementById("tags");
+            if (textInput !== null) {
+                replaceTextInputWithTextArea(textInput);
+            }
         }
 
         _tryGetOriginalImageUrl() {
@@ -508,11 +641,15 @@ body {
         }
 
         _getCss() {
-            return super._getCss() + `
+            if (!this.#isPost) {
+                return "";
+            }
+
+            return `${super._getCss()}
 body {
-  position: absolute;
-  left: 0;
-  top: 0;
+    position: absolute;
+    left: 0;
+    top: 0;
 }
             `;
         }
@@ -541,15 +678,6 @@ body {
     function notImplementedError() {
         return new Error("Not implemented");
     }
-
-	/*await new Promise(resolve => {
-		if (document.readyState === "loading") {
-			resolve();
-			return;
-		}
-
-		window.addEventListener("load", () => void(resolve()), { once: true });
-	});*/
 
 	main();
 })();
