@@ -71,6 +71,28 @@
 		}
     }
 
+    /** @returns {HTMLElement | null} */
+    function findSibling(
+        /** @type {HTMLElement} */ element,
+        /** @type {(element: HTMLElement) => boolean} */ predicate,
+    ) {
+        console.log("Looking for siblings of", element);
+        console.log(element.nextElementSibling);
+
+        for (
+            let sibling = element.nextElementSibling;
+            sibling !== null;
+            sibling = sibling.nextElementSibling
+        ) {
+            console.log("Looking at sibling", sibling);
+            if (predicate(sibling)) {
+                return sibling;
+            }
+        }
+
+        return null;
+    }
+
     /** @returns {HTMLTextAreaElement} */
     function replaceTextInputWithTextArea(
         /** @type {HTMLInputElement} */ textInput,
@@ -92,10 +114,23 @@
         textArea.style.overflow = "hidden";
         textArea.setAttribute("aria-autocomplete", "list");
         textArea.addEventListener("keydown", e => {
-            if (e.key === "Enter") {
-                e.preventDefault();
-                textArea.form.requestSubmit();
+            if (e.key !== "Enter") {
+                return;
             }
+
+            const suggestionsList = textArea.nextElementSibling;
+            if (suggestionsList?.tagName === "UL" &&
+                !suggestionsList.hasAttribute("hidden")
+            ) {
+                for (const suggestion of suggestionsList.children) {
+                    if (suggestion.getAttribute("aria-selected") === "true") {
+                        return;
+                    }
+                }
+            }
+
+            e.preventDefault();
+            textArea.form.requestSubmit();
         });
 
         function fixHeight() {
